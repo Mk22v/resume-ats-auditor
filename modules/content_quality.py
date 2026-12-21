@@ -6,24 +6,70 @@ Fully offline, rule-based -- no external dependency, so this layer never
 degrades regardless of API availability.
 """
 
-from dataclasses import dataclass, field
-from typing import List
 import re
+from dataclasses import dataclass, field
 
 STRONG_ACTION_VERBS = {
-    "led", "built", "developed", "designed", "implemented", "created", "launched",
-    "improved", "increased", "reduced", "optimized", "automated", "architected",
-    "managed", "delivered", "drove", "spearheaded", "streamlined", "scaled",
-    "engineered", "deployed", "resolved", "mentored", "coordinated", "analyzed",
-    "achieved", "accelerated", "reduced", "generated", "negotiated", "established",
+    "led",
+    "built",
+    "developed",
+    "designed",
+    "implemented",
+    "created",
+    "launched",
+    "improved",
+    "increased",
+    "reduced",
+    "optimized",
+    "automated",
+    "architected",
+    "managed",
+    "delivered",
+    "drove",
+    "spearheaded",
+    "streamlined",
+    "scaled",
+    "engineered",
+    "deployed",
+    "resolved",
+    "mentored",
+    "coordinated",
+    "analyzed",
+    "achieved",
+    "accelerated",
+    "generated",
+    "negotiated",
+    "established",
 }
 
 WEAK_PHRASES = [
-    "responsible for", "worked on", "helped with", "involved in", "assisted with",
-    "duties included", "in charge of", "tasked with",
+    "responsible for",
+    "worked on",
+    "helped with",
+    "involved in",
+    "assisted with",
+    "duties included",
+    "in charge of",
+    "tasked with",
 ]
 
-QUANTIFICATION_PATTERN = re.compile(r"(\d+(\.\d+)?\s?%|\$\s?\d+|\b\d+[kKmMbB]?\+?\b)")
+MEASURE = re.compile(
+    r"[$€£]\s?\d|\b\d+(?:[.,]\d+)?\s*(?:%|[kmb]\b|ms\b|seconds?\b|hours?\b|days?\b|x\b|"
+    r"users?\b|projects?\b|requests?\b|teams?\b|clients?\b|services?\b|people\b|engineers?\b|"
+    r"customers?\b|records?\b|transactions?\b|pages?\b|tests?\b|reports?\b|workflows?\b|apps?\b)",
+    re.IGNORECASE,
+)
+
+
+def quantified(bullet):
+    cleaned = re.sub(r"^\s*(?:\d+[.)]|[•▪●*-])\s+", "", bullet)
+    cleaned = re.sub(
+        r"\b(?:19|20)\d{2}\b(?!\s*%)|\bv(?:ersion\s*)?\d+(?:\.\d+)*\b",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return bool(MEASURE.search(cleaned))
 
 
 @dataclass
@@ -32,19 +78,21 @@ class ContentQualityResult:
     total_bullets_analyzed: int = 0
     bullets_with_action_verbs: int = 0
     bullets_with_quantification: int = 0
-    weak_phrase_hits: List[str] = field(default_factory=list)
-    quality_score: int = 0  # 0-100
-    tips: List[str] = field(default_factory=list)
+    weak_phrase_hits: list[str] = field(default_factory=list)
+    quality_score: int | None = None  # 0-100
+    tips: list[str] = field(default_factory=list)
 
 
-def analyze_content_quality(bullets: List[str]) -> ContentQualityResult:
+def analyze_content_quality(bullets: list[str]) -> ContentQualityResult:
     """Never raises -- worst case returns a neutral/empty result with a tip."""
     try:
         if not bullets:
             return ContentQualityResult(
                 ok=True,
-                tips=["No individual bullet points were detected to analyze. "
-                      "Make sure achievements are written as separate bulleted lines."]
+                tips=[
+                    "No individual bullet points were detected to analyze. "
+                    "Make sure achievements are written as separate bulleted lines."
+                ],
             )
 
         total = len(bullets)
@@ -60,12 +108,14 @@ def analyze_content_quality(bullets: List[str]) -> ContentQualityResult:
             if first_word in STRONG_ACTION_VERBS:
                 verb_hits += 1
 
-            if QUANTIFICATION_PATTERN.search(bullet):
+            if quantified(bullet):
                 quant_hits += 1
 
             for phrase in WEAK_PHRASES:
                 if phrase in low:
-                    weak_hits.append(f'"{phrase}" in: "{bullet[:70]}{"..." if len(bullet) > 70 else ""}"')
+                    weak_hits.append(
+                        f'"{phrase}" in: "{bullet[:70]}{"..." if len(bullet) > 70 else ""}"'
+                    )
 
         verb_ratio = verb_hits / total if total else 0
         quant_ratio = quant_hits / total if total else 0
@@ -79,13 +129,11 @@ def analyze_content_quality(bullets: List[str]) -> ContentQualityResult:
             tips.append(
                 f"Only {verb_hits}/{total} bullets start with a strong action verb "
                 "(e.g. Led, Built, Improved). Rewriting bullets to start with an action verb "
-                "reads stronger to both ATS and human reviewers."
+                "can make the action clearer."
             )
         if quant_ratio < 0.3:
             tips.append(
-                f"Only {quant_hits}/{total} bullets include a number, percentage, or metric. "
-                "Quantified achievements (e.g. 'reduced load time by 40%') are one of the "
-                "strongest signals of impact."
+                f"{quant_hits}/{total} bullets include a measurable result or scale. Describe what changed and quantify only what you can verify."
             )
         if weak_hits:
             tips.append(
@@ -93,7 +141,9 @@ def analyze_content_quality(bullets: List[str]) -> ContentQualityResult:
                 "'worked on' -- replace with a specific action verb and outcome."
             )
         if not tips:
-            tips.append("Bullet quality looks strong -- good use of action verbs and quantified impact.")
+            tips.append(
+                "Bullet quality looks strong -- good use of action verbs and quantified impact."
+            )
 
         return ContentQualityResult(
             ok=True,
@@ -108,5 +158,7 @@ def analyze_content_quality(bullets: List[str]) -> ContentQualityResult:
     except Exception as e:  # noqa: BLE001 - this layer must never crash the app
         return ContentQualityResult(
             ok=False,
-            tips=[f"Content quality analysis hit an unexpected error ({e.__class__.__name__}) and was skipped."]
+            tips=[
+                f"Content quality analysis hit an unexpected error ({e.__class__.__name__}) and was skipped."
+            ],
         )

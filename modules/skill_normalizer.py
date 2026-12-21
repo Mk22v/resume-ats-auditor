@@ -1,80 +1,94 @@
-"""
-Skill normalization: maps spelling/naming variants ("JS", "js", "javascript")
-to one canonical skill name, so matching doesn't fail on cosmetic differences.
+"""Canonical aliases and the source lines behind them."""
 
-This is the bridge-the-vocabulary-gap layer that plain keyword matching lacks.
-"""
-
-from dataclasses import dataclass
-from typing import Dict, List, Set
 import json
-import os
 import re
+from dataclasses import dataclass
+from pathlib import Path
+
+DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "skill_synonyms.json"
+
+# Related experience is useful context but does not earn match credit.
+FAMILIES = (
+    {"sql", "t-sql", "mysql", "postgresql", "sqlite"},
+    {"aws", "amazon web services", "s3", "ec2"},
+    {"nosql", "mongodb", "dynamodb", "cassandra"},
+    {"docker", "containerization"},
+    {"c#", ".net"},
+    {"git", "version control"},
+    {"terraform", "infrastructure as code"},
+    {"angular", "angularjs"},
+    {"ci/cd", "continuous integration", "continuous delivery", "continuous deployment"},
+    {"agile", "scrum", "kanban"},
+    {"spring", "spring boot"},
+)
 
 
-DATA_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "skill_synonyms.json")
+def related(skill: str, present: set[str]) -> list[str]:
+    return sorted(
+        {item for group in FAMILIES if skill in group for item in group & present if item != skill}
+    )
 
 
 @dataclass
 class SkillNormalizerLoadResult:
     ok: bool
-    message: str = ""
+    message: str
+
+
+def _tokens(value):
+    return " ".join(value.casefold().split())
+
+
+def _pattern(names):
+    # A single pass consumes the longest whole alias first, including React.js.
+    choices = "|".join(
+        re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=lambda n: (-len(n), n))
+    )
+    return re.compile(r"(?<![\w])(?:" + choices + r")(?![\w])", re.IGNORECASE)
 
 
 class SkillNormalizer:
-    def __init__(self, data_path: str = DATA_PATH):
-        self.alias_to_canonical: Dict[str, str] = {}
-        self.canonical_skills: List[str] = []
-        self.load_status = SkillNormalizerLoadResult(ok=False)
-        self._load(data_path)
-
-    def _load(self, path: str) -> None:
+    def __init__(self, data_path=DATA_PATH):
+        self.alias_to_canonical = {}
+        self.pattern = None
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            for canonical, aliases in raw.items():
-                self.canonical_skills.append(canonical)
-                for alias in aliases:
-                    self.alias_to_canonical[alias.lower().strip()] = canonical
-            self.load_status = SkillNormalizerLoadResult(ok=True, message=f"Loaded {len(self.canonical_skills)} skill groups.")
-        except FileNotFoundError:
+            raw = json.loads(Path(data_path).read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or not raw:
+                raise ValueError
+            for name, variants in raw.items():
+                if not isinstance(variants, list):
+                    raise ValueError
+                for value in [name, *variants]:
+                    if not isinstance(value, str) or not value.strip():
+                        raise ValueError
+                    key = _tokens(value)
+                    if self.alias_to_canonical.setdefault(key, name) != name:
+                        raise ValueError
+            self.pattern = _pattern(self.alias_to_canonical)
+            self.load_status = SkillNormalizerLoadResult(True, f"Loaded {len(raw)} skills.")
+        except (OSError, ValueError):
+            self.alias_to_canonical.clear()
             self.load_status = SkillNormalizerLoadResult(
-                ok=False,
-                message="Skill synonym data file missing -- normalization will use exact-text matching only, no synonym bridging."
-            )
-        except json.JSONDecodeError as e:
-            self.load_status = SkillNormalizerLoadResult(
-                ok=False,
-                message=f"Skill synonym data file is malformed ({e}) -- normalization will use exact-text matching only."
-            )
-        except Exception as e:  # noqa: BLE001
-            self.load_status = SkillNormalizerLoadResult(
-                ok=False,
-                message=f"Couldn't load skill synonyms ({e.__class__.__name__}) -- using exact-text matching only."
+                False, "Skill dictionary unavailable. Review or enter skills manually."
             )
 
-    def normalize(self, raw_skill: str) -> str:
-        """Return the canonical form of a skill string, or the cleaned original if unknown."""
-        if not raw_skill:
-            return ""
-        cleaned = raw_skill.lower().strip().strip(".,;:")
+    def normalize(self, skill: str) -> str:
+        cleaned = _tokens(skill).strip(",;: ").rstrip(".")
         return self.alias_to_canonical.get(cleaned, cleaned)
 
-    def normalize_set(self, raw_skills: List[str]) -> Set[str]:
-        return {self.normalize(s) for s in raw_skills if s and s.strip()}
+    def normalize_set(self, skills) -> set[str]:
+        return {name for skill in skills if (name := self.normalize(skill))}
 
-    def scan_text_for_skills(self, text: str) -> Set[str]:
-        """
-        Best-effort: scan free text for any known alias appearing as a whole
-        word/phrase, and return the set of canonical skills found. Used as the
-        offline fallback when structured extraction (LLM) isn't available.
-        """
-        if not text:
-            return set()
-        lower = " " + re.sub(r"\s+", " ", text.lower()) + " "
-        found = set()
-        for alias, canonical in self.alias_to_canonical.items():
-            pattern = r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])"
-            if re.search(pattern, lower):
-                found.add(canonical)
+    def evidence(self, text: str, extra=()) -> dict[str, str]:
+        """First exact source line per skill. Allow literal, previously unknown terms."""
+        unknown = self.normalize_set(extra) - set(self.alias_to_canonical)
+        pattern = _pattern(set(self.alias_to_canonical) | unknown) if unknown else self.pattern
+        found = {}
+        if pattern:
+            for line in text.splitlines():
+                for match in pattern.finditer(line):
+                    found.setdefault(self.normalize(match.group()), line.strip())
         return found
+
+    def scan_text_for_skills(self, text: str) -> set[str]:
+        return set(self.evidence(text))

@@ -1,0 +1,9 @@
+Jordan Lee
+Experience
+• Built a Python service that reduced invoice processing time by 34%.
+• Worked on deployment workflows for Docker and K8s in 2024.
+• Reduced SQL query latency by 18% for the reporting team.
+Education
+BSc Computer Science, Example University
+Skills
+Python, SQL, MySQL, Docker, K8s, Git
