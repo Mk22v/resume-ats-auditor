@@ -1,0 +1,7 @@
+Backend Engineer
+Requirements: Python, SQL, Kubernetes, PostgreSQL
+Preferred skills: Docker, AWS
+Responsibilities
+Build observable services and support the team during releases.
+Benefits
+Annual learning budget and gym membership.

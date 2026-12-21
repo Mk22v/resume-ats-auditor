@@ -5,3 +5,6 @@ __pycache__/
 venv/
 .streamlit/secrets.toml
 .DS_Store
+.pytest_cache/
+.ruff_cache/
+.coverage

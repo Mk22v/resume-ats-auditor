@@ -1,140 +1,85 @@
 # Resume ATS Auditor
 
-A Streamlit app that checks how a resume would fare against a real 2026-style
-ATS pipeline: a **parseability check**, a **weighted skill-match score**
-against a job description, and a **content-quality review** of bullet points.
+Review a PDF or DOCX résumé against a job posting. Inspect extracted text, compare required and preferred skills, and find bullet points worth revising. All three checks work without a model or an API key. The scores describe these checks only. They cannot predict a hiring decision.
 
-Live demo: _add your Streamlit Community Cloud link here after deploying_
+![Example audit of a fictional backend engineer](docs/demo.png)
 
-## Why this exists
+## Try the example
 
-Most "ATS checker" toy projects do one thing wrong: they treat the job
-description as one flat block of text and count how many words overlap with
-the resume. That means a sentence like *"we offer competitive benefits"*
-gets weighted the same as *"must have 3+ years of Kubernetes"* -- which is
-not how real screening works and produces meaningless scores.
+Clone the project and open its folder. The tested runtime is Python 3.12.
 
-This project instead follows how ATS + AI screening actually works as of
-2026 (see the architecture section below): resumes and job descriptions are
-first *parsed into structured data*, and only the structured data is
-compared -- with required skills weighted far more heavily than
-nice-to-haves, and benefits/EEO/perks boilerplate excluded entirely.
-
-## Architecture
-
-Two layers, matching how real hiring pipelines work in 2026:
-
-**Layer 1 -- classic ATS (parsing + keyword layer)**
-- `modules/resume_parser.py` extracts text from PDF/DOCX and flags anything
-  a real ATS parser would choke on: multi-column layouts, tables, scanned
-  images with no extractable text, missing standard section headings.
-
-**Layer 2 -- semantic understanding layer**
-- `modules/jd_extractor.py` and `modules/resume_extractor.py` turn raw text
-  into structured data (`required_skills`, `preferred_skills`,
-  `responsibilities` / `skills`, `experience_bullets`).
-- **Primary path:** Gemini reads the JD/resume and understands *which parts
-  are requirements vs nice-to-haves vs boilerplate* -- genuine semantic
-  understanding, not string matching.
-- **Offline fallback:** if no API key is set (or a request fails for any
-  reason), a rule-based path takes over: section-header detection
-  (Requirements / Preferred / Responsibilities / Benefits) plus a curated
-  skill-synonym dictionary (`data/skill_synonyms.json`) so "K8s" and
-  "Kubernetes" are recognized as the same skill. The app clearly labels
-  which mode produced each result.
-
-**Scoring** (`modules/scorer.py`) then combines the two skill sets with
-required skills weighted at 75% and preferred at 25% -- missing a required
-skill hurts the score meaningfully; missing a nice-to-have barely moves it.
-
-**Content quality** (`modules/content_quality.py`) is a separate, always-on
-offline check for action-verb usage, quantified achievements, and vague
-phrasing ("responsible for", "worked on") -- independent of any JD.
-
-## Fault tolerance
-
-This was a hard requirement for the project, not an afterthought:
-
-- Every module function returns a result object (`ok`, data, `warnings`/`issues`)
-  instead of raising. Nothing propagates an unhandled exception to the UI.
-- Every external dependency (PDF/DOCX parsing, the Gemini API, the skill
-  synonym file) is wrapped in its own try/except with a specific,
-  human-readable message about *what* went wrong and *what to do about it*.
-- If the Gemini API key is missing, invalid, rate-limited, or returns
-  malformed data, the app automatically falls back to the offline rule-based
-  path and tells the user this happened -- it never just fails silently or
-  crashes.
-- If one analysis stage fails (e.g. content-quality), the rest of the app
-  still renders using whatever data succeeded.
-
-## Setup
-
-```bash
-git clone <your-repo-url>
+```sh
+git clone https://github.com/Mk22v/resume-ats-auditor.git
 cd resume-ats-auditor
-python -m venv venv
-venv\Scripts\activate        # Windows PowerShell
-pip install -r requirements.txt
-streamlit run app.py
 ```
 
-Gemini API key (optional -- the app works fully without it):
-
-```bash
-copy .env.example .env       # Windows
-# then edit .env and add your key, or just paste it into the sidebar in-app
-```
-
-Get a free key at https://aistudio.google.com/apikey
-
-## Deploying to Streamlit Community Cloud
-
-1. Push this repo to GitHub (see commands below).
-2. Go to https://share.streamlit.io, sign in with GitHub, and pick this repo,
-   branch `main`, main file `app.py`.
-3. (Optional) In the app's "Secrets" settings, add:
-   ```
-   GEMINI_API_KEY = "your-key-here"
-   ```
-   so visitors get AI-powered analysis without needing their own key.
-
-## Pushing to GitHub (Windows / PowerShell)
+### Windows PowerShell
 
 ```powershell
-cd resume-ats-auditor
-git init
-git add .
-git commit -m "Resume ATS Auditor: two-layer parsing + weighted JD matching"
-git branch -M main
-git remote add origin https://github.com/<your-username>/resume-ats-auditor.git
-git push -u origin main
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
 
-## Project structure
+### macOS or Linux
 
-```
-resume-ats-auditor/
-├── app.py                     # Streamlit UI + orchestration
-├── modules/
-│   ├── resume_parser.py       # Layer 1: PDF/DOCX parsing + parseability checks
-│   ├── gemini_client.py       # Fault-tolerant Gemini API wrapper
-│   ├── jd_extractor.py        # Layer 2: JD -> structured requirements (AI + fallback)
-│   ├── resume_extractor.py    # Layer 2: resume -> structured skills (AI + fallback)
-│   ├── skill_normalizer.py    # Synonym/alias normalization
-│   ├── scorer.py              # Weighted required/preferred match scoring
-│   └── content_quality.py     # Action-verb / quantification / vague-phrase checks
-├── data/
-│   ├── skill_synonyms.json    # Curated skill alias map
-│   └── boilerplate_keywords.json  # Section headers + boilerplate blocklist
-├── requirements.txt
-├── .env.example
-└── README.md
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
 
-## Known limitations
+Select **Use the fictional example** and **Run audit**. The app pairs [Jordan Lee's résumé](examples/resume.docx) ([plain text](examples/resume.txt)) with a [backend job posting](examples/job.txt). Check the evidence tab, then try removing a skill in **Review and correct extracted skills**. The local calculation updates without contacting a provider.
 
-- The offline fallback's skill recognition is limited to the curated list in
-  `data/skill_synonyms.json` -- it will miss niche or very new technologies.
-  This is disclosed to the user in-app whenever offline mode is active.
-- Section-header detection in offline mode assumes reasonably standard JD
-  formatting; unusually structured postings may be scanned as one block.
+| Check | Sample result | How to interpret it |
+| --- | --- | --- |
+| Parseability | 100/100 | The parser found the core headings and no layout warnings. Read the extracted text to verify it. |
+| Job match | 69/100 | 3 of 4 required skills and 1 of 2 preferred skills. K8s counts as Kubernetes. MySQL is related to PostgreSQL but earns no PostgreSQL credit. |
+| Bullet quality | 62/100 | Two of three start with recognized verbs and two report measurable outcomes. “Worked on” incurs a five-point deduction. A year alone is insufficient. |
+
+## How to use the review
+
+1. Upload a text PDF or DOCX (up to 8 MB, 25 PDF pages or 40 MB of expanded DOCX content). Leave the job blank for a writing and layout review. Check **Extracted text** for missing or reordered content.
+2. **Skill evidence** shows the job line and supporting résumé line for each match. Review differences and correct required, preferred and confirmed skills as needed. Manually confirmed skills are labeled. Only add accurate details.
+3. Use **Achievements** to check the original bullet wording. The app suggests up to three edits. Changing source inputs clears stale results. **Clear session** resets the current app session.
+
+### Method and limits
+
+- Parseability starts at 100. Each warning costs 10 points. A failed parse has no score. Column and table detection is approximate. There is no OCR, and headers, text boxes and unusual reading order can lose content.
+- Matching uses a [curated dictionary](data/skill_synonyms.json) and [job section rules](data/boilerplate_keywords.json). It can miss niche skills, negation and unconventional headings. Rules do not measure experience duration or proficiency. Required coverage carries 75%, preferred 25%. A sole populated group gets full weight and duplicate skills count as required. The displayed score uses Python rounding. Missing skill evidence or missing requirements yields **Unable to assess**. A valid comparison with no overlap scores zero.
+- Writing feedback uses the original experience and project bullets. Opening verbs and quantified outcomes or scale each carry 50%. Vague phrases cost five points each up to 30. A missing bullet list has no score. These checks are heuristics. A count can describe scale without demonstrating impact.
+- In the included regression tests, the same document and job with inline or standalone headings and Word or typed bullets gave identical scores in all four combinations. These small synthetic checks establish formatting consistency only.
+
+## Privacy and optional Gemini
+
+**Rules only** is the default, even if a key is configured. In a hosted instance the app server receives uploads and job text. For private work, run locally. The app keeps reports in session state and only shares the skill dictionary across sessions. Clearing the session cannot recall a request sent to a provider.
+
+Select **Use Google Gemini** to enable editable previews. Review and remove personal details. The contact masker is incomplete, especially for names and addresses. Only the previews, each limited to 12,000 characters, are used in model prompts. Selecting **Send previews and run audit** sends one request per nonempty input. JSON and skill mentions are checked against the preview. If a request fails, that stage uses rules on the preview. Writing feedback always uses the original locally parsed text.
+
+Supply a key via the password field, a process variable or a top-level Streamlit secret named `GEMINI_API_KEY`. The example environment file documents names only. There is no automatic `.env` loader. Use `GEMINI_MODEL` to override `gemini-3.5-flash-lite`. Check [model availability](https://aistudio.google.com/docs/deprecations) and provider terms before enabling it. Never commit keys or real résumés.
+
+## Hosting
+
+For a hosted sample, point Streamlit Community Cloud at this repository, the branch containing these changes and `app.py` on Python 3.12. Use the sample first and leave secrets unset for rules-only access. Limit access before collecting real documents. Verify **Clear session** and test a malformed file after deployment.
+
+## Development
+
+Run from the repository root with the virtual environment active.
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+ruff check .
+ruff format --check .
+```
+
+The GitHub Actions workflow runs these offline checks on Python 3.12 after installation. Run `python scripts/demo.py` with Chrome installed for a separate browser smoke test that refreshes the screenshot using a temporary profile. No browser is needed by pytest.
+
+To update the pinned dependencies, edit the `.in` files and regenerate both lists with [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv pip compile requirements.in --python-version 3.12 --universal --no-annotate --no-header -o requirements.txt
+uv pip compile requirements-dev.in --python-version 3.12 --universal --no-annotate --no-header -o requirements-dev.txt
+```

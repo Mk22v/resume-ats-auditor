@@ -1,96 +1,78 @@
-"""
-Fault-tolerant wrapper around the Gemini API.
+"""Explicit opt-in, redacted inputs and safe provider errors."""
 
-Design principle for this whole project: NOTHING in this module raises an
-exception out to the caller. Every function returns a small result object
-with a `.ok` flag, `.data`, and a human-readable `.message` explaining what
-happened. Callers (the extractor modules) use this to decide whether to use
-the AI-powered path or fall back to rule-based logic -- the user is always
-told which path was used.
-"""
-
-from dataclasses import dataclass
-from typing import Optional, Any
-import os
 import json
+import os
+import re
+from dataclasses import dataclass
+
+LIMIT = 12_000
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+
+def redact(text: str) -> str:
+    """Best effort only. The editable preview is the final boundary."""
+    text = re.sub(r"https?://\S+|www\.\S+|\S+@\S+\.\S+", "[contact]", text, flags=re.IGNORECASE)
+    return re.sub(r"(?<!\w)\+?\d[\d ().-]{7,}\d(?!\w)", "[phone]", text)
 
 
 @dataclass
 class GeminiResult:
     ok: bool
-    data: Optional[Any] = None
+    data: object = None
     message: str = ""
 
 
 class GeminiClient:
-    """
-    Thin, defensive wrapper. Safe to construct even with no API key --
-    it just reports itself as unavailable rather than crashing the app.
-    """
-
-    def __init__(self, api_key: Optional[str] = None, model: str = "gemini-2.5-flash"):
-        self.model_name = model
-        self.available = False
-        self.disabled_reason = ""
+    def __init__(self, api_key: str | None = None, model: str | None = None):
+        self.model_name = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
         self._client = None
+        self.disabled_reason = "Rules only."
+        if api_key and api_key.strip():
+            try:
+                from google import genai
 
-        key = api_key or os.environ.get("GEMINI_API_KEY", "").strip()
-        if not key:
-            self.disabled_reason = "No Gemini API key configured. Running in offline rule-based mode."
-            return
+                self._client = genai.Client(
+                    api_key=api_key.strip(), http_options={"timeout": 30000}
+                )
+            except Exception:
+                self.disabled_reason = "Could not start Gemini. Using rules."
 
-        try:
-            from google import genai  # google-genai SDK
-            self._client = genai.Client(api_key=key)
-            self.available = True
-        except ImportError:
-            self.disabled_reason = (
-                "The 'google-genai' package isn't installed. Running in offline rule-based mode."
-            )
-        except Exception as e:  # noqa: BLE001 - intentionally broad, this is a defensive boundary
-            self.disabled_reason = f"Could not initialize Gemini client ({e.__class__.__name__}). Running in offline rule-based mode."
+    @property
+    def available(self):
+        return self._client is not None
 
     def generate_json(self, prompt: str) -> GeminiResult:
-        """
-        Ask Gemini for a JSON response and parse it defensively.
-        Never raises. Always returns a GeminiResult.
-        """
         if not self.available:
-            return GeminiResult(ok=False, message=self.disabled_reason or "Gemini is not available.")
-
+            return GeminiResult(False, message=self.disabled_reason)
         try:
             response = self._client.models.generate_content(
                 model=self.model_name,
                 contents=prompt,
-                config={
-                    "response_mime_type": "application/json",
-                    "temperature": 0.2,
-                },
+                config={"response_mime_type": "application/json"},
             )
-            raw_text = getattr(response, "text", None)
-            if not raw_text:
-                return GeminiResult(ok=False, message="Gemini returned an empty response. Falling back to rule-based analysis.")
+            return GeminiResult(True, json.loads(response.text or ""))
+        except (ValueError, TypeError):
+            return GeminiResult(False, message="Invalid Gemini response. Using rules.")
+        except Exception as exc:
+            reason = {
+                401: "Check your API key.",
+                403: "Check Gemini access.",
+                404: "Check the configured model.",
+                429: "Gemini rate limit reached.",
+            }.get(getattr(exc, "code", None), "Gemini request failed or timed out.")
+            return GeminiResult(False, message=reason + " Using rules.")
 
-            cleaned = raw_text.strip()
-            if cleaned.startswith("```"):
-                cleaned = cleaned.strip("`")
-                if cleaned.lower().startswith("json"):
-                    cleaned = cleaned[4:]
-                cleaned = cleaned.strip()
+    def close(self):
+        if self.available:
+            self._client.close()
 
-            try:
-                parsed = json.loads(cleaned)
-            except json.JSONDecodeError as je:
-                return GeminiResult(
-                    ok=False,
-                    message=f"Gemini's response wasn't valid JSON ({je}). Falling back to rule-based analysis.",
-                )
 
-            return GeminiResult(ok=True, data=parsed, message="Gemini analysis succeeded.")
-
-        except Exception as e:  # noqa: BLE001 - defensive boundary; network/quota/auth errors all land here
-            reason = e.__class__.__name__
-            return GeminiResult(
-                ok=False,
-                message=f"Gemini request failed ({reason}: {str(e)[:150]}). Falling back to rule-based analysis.",
-            )
+def string_list(data, key):
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get(key), list)
+        or len(data[key]) > 200
+        or any(not isinstance(x, str) or not x.strip() for x in data[key])
+    ):
+        raise ValueError("Invalid list in extraction")
+    return [item.strip() for item in data[key]]

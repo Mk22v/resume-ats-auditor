@@ -52,7 +52,12 @@
     "what you need",
     "what you'll need",
     "who you are",
-    "essential skills"
+    "essential skills",
+    "required",
+    "required skills",
+    "requirements and qualifications",
+    "qualifications",
+    "minimum requirements"
   ],
   "preferred_section_headers": [
     "preferred qualifications",
@@ -62,7 +67,11 @@
     "good to have",
     "desired skills",
     "preferred skills",
-    "plus if you have"
+    "plus if you have",
+    "preferred",
+    "bonus",
+    "optional",
+    "desirable"
   ],
   "responsibilities_section_headers": [
     "responsibilities",
@@ -72,7 +81,8 @@
     "the role",
     "key responsibilities",
     "day to day",
-    "duties"
+    "duties",
+    "what you’ll do"
   ],
   "boilerplate_section_headers": [
     "benefits",
